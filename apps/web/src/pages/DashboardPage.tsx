@@ -35,7 +35,29 @@ interface PendingPermission {
   message: string;
 }
 
+interface ActionLinkItem {
+  id: string;
+  label: string;
+  url: string;
+}
+
 const DISPLAY_CHAR_LIMIT = 6000;
+
+function extractOpenableUrl(result: ActionResult): string | null {
+  if (result.status !== 'completed' || !result.output || typeof result.output !== 'object') {
+    return null;
+  }
+  const out = result.output as Record<string, unknown>;
+  const candidate =
+    (typeof out.url === 'string' && out.url) ||
+    (typeof out.opened === 'string' && out.opened) ||
+    '';
+  const trimmed = candidate.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
 
 function payloadText(data: unknown): string {
   if (typeof data === 'string') return data;
@@ -54,7 +76,6 @@ function payloadText(data: unknown): string {
 
 function buildPreviewDocument(language: string | undefined, code: string): string | null {
   const lang = (language ?? '').toLowerCase();
-  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   if (lang === 'css') {
     return `<!doctype html><html><head><meta charset="utf-8"><style>${code}</style></head><body style="margin:0;background:#0b1220;color:#e2e8f0;font-family:sans-serif"><div style="padding:24px">CSS preview — styles above apply to this page.</div></body></html>`;
@@ -73,7 +94,6 @@ ${code}
 <\/script></body></html>`;
   }
   if (lang === 'jsx' || lang === 'tsx') {
-    // JSX needs a transpiler — show an honest rendered-code view instead of fake execution.
     return null;
   }
   return null;
@@ -208,8 +228,9 @@ export default function DashboardPage() {
   const [error, setError] = useState('');
   const [transcript, setTranscript] = useState('');
   const [lastAction, setLastAction] = useState('');
+  const [actionLinks, setActionLinks] = useState<ActionLinkItem[]>([]);
   const [lastAnswer, setLastAnswer] = useState('');
-  const [speechProgress, setSpeechProgress] = useState(1);
+  const [, setSpeechProgress] = useState(1);
   const [fileContent, setFileContent] = useState('');
   const [fileTyped, setFileTyped] = useState('');
   const [streamText, setStreamText] = useState('');
@@ -228,6 +249,7 @@ export default function DashboardPage() {
     setError('');
     setTranscript('');
     setLastAction('');
+    setActionLinks([]);
     setLastAnswer('');
     setSpeechProgress(1);
     setFileContent('');
@@ -275,8 +297,24 @@ export default function DashboardPage() {
         onAction: (result: ActionResult) => {
           const detail = result.message ? ` — ${result.message}` : '';
           setLastAction(`ACT · ${result.tool}: ${result.status}${detail}`.slice(0, 140));
-          // Only a needs-confirmation result may SET the prompt — never clear it
-          // here, because a completed action can arrive after it in the same batch.
+
+          const openableUrl = extractOpenableUrl(result);
+          if (openableUrl) {
+            setActionLinks((prev) => [
+              ...prev.filter((item) => item.url !== openableUrl),
+              {
+                id: `${result.tool}-${Date.now()}`,
+                label: `Open ${result.tool.replaceAll('_', ' ')}: ${openableUrl}`,
+                url: openableUrl,
+              },
+            ]);
+            try {
+              window.open(openableUrl, '_blank', 'noopener,noreferrer');
+            } catch {
+              // Fallback link remains visible in UI if popup or open is blocked.
+            }
+          }
+
           if (result.status === 'needs-confirmation') {
             setPendingPermission({ tool: result.tool, message: result.message ?? 'requires your permission' });
             controllerRef.current?.setPendingConfirmation(result.tool);
@@ -348,7 +386,7 @@ export default function DashboardPage() {
       controller.dispose();
       controllerRef.current = null;
     };
-  }, [settings.voiceRate, settings.voiceVolume]);
+  }, [settings.voiceRate, settings.voiceVolume, navigate]);
 
   useEffect(() => {
     if (!fileContent) return;
@@ -407,7 +445,6 @@ export default function DashboardPage() {
 
   const speaking = voiceState === 'speaking';
   const generating = voiceState === 'processing' && Boolean(streamText);
-  // Answers render the instant they arrive — no waiting for TTS audio.
   const displayReply = streamText || lastAnswer;
   const showReply = Boolean(displayReply) && (speaking || generating || voiceState === 'processing');
   const replyActive = speaking || generating || voiceState === 'processing';
@@ -491,6 +528,16 @@ export default function DashboardPage() {
           )}
 
           {genericDisplay}
+
+          {actionLinks.length > 0 && (
+            <div className="term-results">
+              {actionLinks.slice(-4).map((item) => (
+                <a key={item.id} className="term-result" href={item.url} target="_blank" rel="noreferrer">
+                  ↗ {item.label}
+                </a>
+              ))}
+            </div>
+          )}
 
           {pendingPermission && (
             <div className="term-permission">
