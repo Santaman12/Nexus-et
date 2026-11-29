@@ -44,7 +44,10 @@ export class VoiceController {
     this.events = events;
     this.primaryOutput = primaryOutput;
     this.fallbackOutput = fallbackOutput;
-    this.settings = settings;
+    this.settings = {
+      rate: Number.isFinite(settings.rate) && settings.rate > 0 ? settings.rate : 1,
+      volume: Number.isFinite(settings.volume) ? Math.min(1, Math.max(0, settings.volume)) : 1,
+    };
   }
 
   getState() {
@@ -70,7 +73,10 @@ export class VoiceController {
   }
 
   setSettings(settings: VoiceSettings) {
-    this.settings = settings;
+    this.settings = {
+      rate: Number.isFinite(settings.rate) && settings.rate > 0 ? settings.rate : 1,
+      volume: Number.isFinite(settings.volume) ? Math.min(1, Math.max(0, settings.volume)) : 1,
+    };
   }
 
   warmup(): void {
@@ -225,7 +231,6 @@ export class VoiceController {
         this.handleError(error, operation);
         return;
       }
-      // Stream endpoint unavailable or failed before any token — fall back to the buffered route.
       try {
         const result = await api.analyzeFile(file, instruction, this.sessionId);
         await deliver(result);
@@ -286,8 +291,6 @@ export class VoiceController {
     }
     const looksLikeCodeRequest = /\b(code|coding|program|script|function|class|debug|fix (this|the|my)?\s*(code|error|bug)|write .* in|implement|refactor|compile|html|css|javascript|typescript|python|java|cpp|c\+\+|sql|regex|algorithm)\b|ኮድ|ፕሮግራም/i.test(transcript);
 
-    // Fallback: if the model put fenced code in the spoken answer instead of a
-    // displayPayload, extract it so it renders visually and is never read aloud.
     let displayPayload = result.displayPayload;
     if (looksLikeCodeRequest && displayPayload?.kind !== 'code') {
       const blocks = [...result.answer.matchAll(/```(\w*)\s*\n?([\s\S]*?)```/g)];
@@ -308,7 +311,6 @@ export class VoiceController {
 
     const isCodeResponse = displayPayload?.kind === 'code' || (looksLikeCodeRequest && !result.answer?.trim());
     if (isCodeResponse) {
-      // Coding responses are visual-only — never spoken.
       this.completeOperation(operation);
       return;
     }
@@ -319,34 +321,74 @@ export class VoiceController {
     if (operation !== this.operation) return;
     this.setState('speaking', 'Speaking…');
 
+    const normalizedRate = Number.isFinite(this.settings.rate) && this.settings.rate > 0 ? this.settings.rate : 1;
     const request = {
       text,
       language,
-      rate: this.settings.rate,
+      rate: normalizedRate,
       volume: this.settings.volume,
     };
 
+    let sawExplicitProgress = false;
+    const estimatedDurationMs = Math.max(1200, (text.trim().length / (14 * normalizedRate)) * 1000);
+    const startedAt = performance.now();
+
+    const pacingTimer = setInterval(() => {
+      if (operation !== this.operation || this.state !== 'speaking' || sawExplicitProgress) return;
+      const elapsed = performance.now() - startedAt;
+      const fraction = Math.min(0.95, elapsed / estimatedDurationMs);
+      this.events.onSpeechProgress?.(fraction);
+    }, 100);
+
     const onProgress = (fraction: number) => {
-      if (operation === this.operation) this.events.onSpeechProgress?.(fraction);
+      if (operation === this.operation) {
+        sawExplicitProgress = true;
+        this.events.onSpeechProgress?.(fraction);
+      }
     };
 
     try {
       await this.primaryOutput.speak(request, {
-        onEnd: () => this.completeOperation(operation),
+        onEnd: () => {
+          clearInterval(pacingTimer);
+          if (operation === this.operation) {
+            this.events.onSpeechProgress?.(1);
+            this.completeOperation(operation);
+          }
+        },
         onError: () => undefined,
         onProgress,
       });
     } catch {
-      if (operation !== this.operation) return;
+      if (operation !== this.operation) {
+        clearInterval(pacingTimer);
+        return;
+      }
       if (this.primaryOutput.name === this.fallbackOutput.name) {
+        clearInterval(pacingTimer);
         this.fail('Speech output failed.');
         return;
       }
-      await this.fallbackOutput.speak(request, {
-        onEnd: () => this.completeOperation(operation),
-        onError: (error) => this.handleError(error, operation),
-        onProgress,
-      });
+      try {
+        await this.fallbackOutput.speak(request, {
+          onEnd: () => {
+            clearInterval(pacingTimer);
+            if (operation === this.operation) {
+              this.events.onSpeechProgress?.(1);
+              this.completeOperation(operation);
+            }
+          },
+          onError: (error) => {
+            clearInterval(pacingTimer);
+            this.handleError(error, operation);
+          },
+          onProgress,
+        });
+      } catch {
+        clearInterval(pacingTimer);
+      }
+    } finally {
+      clearInterval(pacingTimer);
     }
   }
 
