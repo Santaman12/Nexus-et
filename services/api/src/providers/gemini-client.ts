@@ -24,7 +24,11 @@ export async function geminiGenerateContent(
   body: Record<string, unknown>,
 ): Promise<GeminiResponse> {
   if (!config.geminiApiKey) {
-    throw new ProviderError(503, 'provider-not-configured', 'Google Gemini is not configured. Set GEMINI_API_KEY on the backend.');
+    throw new ProviderError(
+      503,
+      'provider-not-configured',
+      'Google Gemini is not configured. Set GEMINI_API_KEY on the backend.',
+    );
   }
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
@@ -32,26 +36,37 @@ export async function geminiGenerateContent(
   try {
     response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.geminiApiKey },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': config.geminiApiKey,
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(90_000),
     });
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError') {
-      throw new ProviderError(504, 'gemini-timeout', 'Gemini did not respond within 90 seconds. Try again.');
+      throw new ProviderError(
+        504,
+        'gemini-timeout',
+        'Gemini did not respond within 90 seconds. Try again.',
+      );
     }
-    throw new ProviderError(502, 'gemini-unreachable', 'Could not reach the Gemini API. Check the network connection.');
+    throw new ProviderError(
+      502,
+      'gemini-unreachable',
+      'Could not reach the Gemini API. Check the network connection.',
+    );
   }
 
   const payload = (await response.json().catch(() => ({}))) as GeminiResponse;
 
   if (!response.ok) {
     const detail = payload.error?.message ?? '';
-    const code = payload.error?.status ?? '';
+    const statusLabel = payload.error?.status ?? '';
     throw new ProviderError(
       response.status,
       'gemini-provider-error',
-      `Gemini request failed with status ${response.status}${code ? ` (${code})` : ''}${detail ? `: ${detail.slice(0, 300)}` : ''}`,
+      `Gemini request failed with status ${response.status}${statusLabel ? ` (${statusLabel})` : ''}${detail ? `: ${detail.slice(0, 300)}` : ''}`,
     );
   }
 
@@ -62,7 +77,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function isRetryable(error: unknown): boolean {
   if (!(error instanceof ProviderError)) return false;
-  if (error.status === 401 || error.status === 403) return false;
+  if (error.status === 400 || error.status === 401 || error.status === 403) return false;
   return (
     error.status === 404 ||
     error.status === 429 ||
@@ -74,8 +89,7 @@ function isRetryable(error: unknown): boolean {
 
 /**
  * Calls Gemini with automatic retry and model fallback.
- * Retries transient failures (429/5xx/timeouts) once per model, then walks
- * the fallback model list. Auth errors (401/403) fail immediately.
+ * Retries transient 429/5xx/timeout errors with backoff, then tries fallback models.
  */
 export async function geminiGenerateContentResilient(
   model: string,
@@ -86,30 +100,42 @@ export async function geminiGenerateContentResilient(
   let lastError: unknown = null;
 
   for (const candidate of models) {
-    const attempts = candidate === model ? 2 : 1;
+    const attempts = candidate === model ? 3 : 2;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       try {
         return await geminiGenerateContent(candidate, body);
       } catch (error) {
         lastError = error;
-        if (error instanceof ProviderError && (error.status === 401 || error.status === 403)) {
+        if (error instanceof ProviderError && (error.status === 401 || error.status === 403 || error.status === 400)) {
           throw error;
         }
-        if (!isRetryable(error) || (error instanceof ProviderError && error.status === 404)) break;
+        if (!isRetryable(error)) {
+          break;
+        }
+        if (error instanceof ProviderError && error.status === 404) {
+          // Model name might not exist on this key/version — try next fallback model immediately.
+          break;
+        }
         if (attempt + 1 < attempts) {
-          await sleep(1200 + attempt * 1500);
+          const waitMs = Math.min(6000, 1500 * (attempt + 1));
+          await sleep(waitMs);
         }
       }
     }
   }
 
   if (lastError instanceof ProviderError) {
-    throw new ProviderError(
-      lastError.status >= 500 || lastError.status === 429 ? 503 : lastError.status,
-      'gemini-overloaded',
-      'The AI service is busy right now. NEXUS will keep retrying automatically — please try again in a moment.',
-    );
+    const isBusy = lastError.status === 429 || lastError.status >= 500 || lastError.code === 'gemini-timeout';
+    if (isBusy) {
+      throw new ProviderError(
+        503,
+        'gemini-overloaded',
+        'The AI service is busy right now. Please wait a few seconds and try again.',
+      );
+    }
+    throw lastError;
   }
+
   throw lastError;
 }
 
@@ -122,7 +148,11 @@ export async function* geminiStreamGenerateContent(
   body: Record<string, unknown>,
 ): AsyncGenerator<string> {
   if (!config.geminiApiKey) {
-    throw new ProviderError(503, 'provider-not-configured', 'Google Gemini is not configured. Set GEMINI_API_KEY on the backend.');
+    throw new ProviderError(
+      503,
+      'provider-not-configured',
+      'Google Gemini is not configured. Set GEMINI_API_KEY on the backend.',
+    );
   }
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
@@ -130,25 +160,36 @@ export async function* geminiStreamGenerateContent(
   try {
     response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.geminiApiKey },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': config.geminiApiKey,
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(180_000),
     });
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError') {
-      throw new ProviderError(504, 'gemini-timeout', 'Gemini did not respond within 180 seconds. Try again.');
+      throw new ProviderError(
+        504,
+        'gemini-timeout',
+        'Gemini did not respond within 180 seconds. Try again.',
+      );
     }
-    throw new ProviderError(502, 'gemini-unreachable', 'Could not reach the Gemini API. Check the network connection.');
+    throw new ProviderError(
+      502,
+      'gemini-unreachable',
+      'Could not reach the Gemini API. Check the network connection.',
+    );
   }
 
   if (!response.ok || !response.body) {
     const payload = (await response.json().catch(() => ({}))) as GeminiResponse;
     const detail = payload.error?.message ?? '';
-    const code = payload.error?.status ?? '';
+    const statusLabel = payload.error?.status ?? '';
     throw new ProviderError(
       response.status,
       'gemini-provider-error',
-      `Gemini request failed with status ${response.status}${code ? ` (${code})` : ''}${detail ? `: ${detail.slice(0, 300)}` : ''}`,
+      `Gemini request failed with status ${response.status}${statusLabel ? ` (${statusLabel})` : ''}${detail ? `: ${detail.slice(0, 300)}` : ''}`,
     );
   }
 
@@ -204,7 +245,9 @@ export function firstTextPart(payload: GeminiResponse): string | null {
 export function firstInlineData(payload: GeminiResponse): { mimeType: string; data: string } | null {
   const parts = payload.candidates?.[0]?.content?.parts ?? [];
   for (const part of parts) {
-    const inline = part.inlineData ?? (part.inline_data ? { mimeType: part.inline_data.mime_type, data: part.inline_data.data } : undefined);
+    const inline =
+      part.inlineData ??
+      (part.inline_data ? { mimeType: part.inline_data.mime_type, data: part.inline_data.data } : undefined);
     if (inline?.data) return inline;
   }
   return null;
