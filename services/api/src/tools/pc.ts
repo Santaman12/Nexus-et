@@ -6,6 +6,11 @@ import { z } from 'zod';
 import { registerTool } from './registry.js';
 import { searchUserFiles } from './files.js';
 
+function canOpenLocalGui(): boolean {
+  if (process.platform === 'win32' || process.platform === 'darwin') return true;
+  return Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+}
+
 function runCapture(command: string, args: string[], timeoutMs = 15000): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { windowsHide: true });
@@ -29,8 +34,12 @@ function runCapture(command: string, args: string[], timeoutMs = 15000): Promise
   });
 }
 
-function openPath(target: string): Promise<{ opened: string }> {
+function openPath(target: string): Promise<{ opened: string; openedLocally: boolean }> {
   return new Promise((resolve, reject) => {
+    if (!canOpenLocalGui()) {
+      resolve({ opened: target, openedLocally: false });
+      return;
+    }
     const isWin = process.platform === 'win32';
     let isDir = false;
     try {
@@ -41,8 +50,6 @@ function openPath(target: string): Promise<{ opened: string }> {
     let command: string;
     let args: string[];
     if (isWin && !isDir) {
-      // Files and URLs: hand to the Windows default handler so videos open in
-      // the media player, documents in their app, links in the browser.
       command = 'rundll32.exe';
       args = ['url.dll,FileProtocolHandler', target];
     } else {
@@ -52,8 +59,7 @@ function openPath(target: string): Promise<{ opened: string }> {
     const child = spawn(command, args, { windowsHide: true, detached: true, stdio: 'ignore' });
     child.unref();
     child.on('error', reject);
-    // Give the OS a moment to accept the request.
-    setTimeout(() => resolve({ opened: target }), 800);
+    setTimeout(() => resolve({ opened: target, openedLocally: true }), 800);
   });
 }
 
@@ -280,8 +286,12 @@ export function registerPcTools(): void {
         matchCount = matches.length;
       }
       const stat = fs.statSync(resolved);
-      await openPath(resolved);
-      return { opened: resolved, kind: stat.isDirectory() ? 'folder' : 'file', matchedFiles: matchCount || undefined };
+      const openedInfo = await openPath(resolved);
+      return {
+        ...openedInfo,
+        kind: stat.isDirectory() ? 'folder' : 'file',
+        matchedFiles: matchCount || undefined,
+      };
     },
   });
 
@@ -298,8 +308,7 @@ export function registerPcTools(): void {
       if (!fs.existsSync(target)) {
         throw new Error(`Music path does not exist: ${target}`);
       }
-      await openPath(target);
-      return { opened: target };
+      return await openPath(target);
     },
   });
 
@@ -367,8 +376,8 @@ export function registerPcTools(): void {
       const raw = String(preferred ?? fallback ?? '').trim();
       if (!raw) throw new Error('Missing app name — provide the application to open.');
       const resolved = await resolveApp(raw);
-      await openPath(resolved);
-      return { opened: resolved, app: raw };
+      const openedInfo = await openPath(resolved);
+      return { ...openedInfo, app: raw };
     },
   });
 
@@ -411,9 +420,9 @@ export function registerPcTools(): void {
 
   registerTool({
     name: 'play_youtube',
-    description: 'Opens YouTube (or YouTube Music for music requests) search results for the given query in the default browser so the user can play the video or song. Read-only, no confirmation needed.',
+    description: 'Creates a YouTube (or YouTube Music) search URL for the given query and opens it if a local GUI is available.',
     risk: 'safe',
-    localDevice: true,
+    localDevice: false,
     argsSchema: z.object({
       query: z.string().min(1).max(300),
       kind: z.enum(['video', 'music']).optional(),
@@ -424,24 +433,39 @@ export function registerPcTools(): void {
       const url = kind === 'music'
         ? `https://music.youtube.com/search?q=${query}`
         : `https://www.youtube.com/results?search_query=${query}`;
-      await openPath(url);
-      return { opened: url, kind };
+      const openedInfo = await openPath(url);
+      return { ...openedInfo, url, action: 'open_url', kind };
+    },
+  });
+
+  registerTool({
+    name: 'google_search',
+    description: 'Creates a Google search URL for the given query so the user can view search results in their browser.',
+    risk: 'safe',
+    localDevice: false,
+    argsSchema: z.object({
+      query: z.string().min(1).max(400),
+    }).strict(),
+    handler: async (args) => {
+      const url = `https://www.google.com/search?q=${encodeURIComponent(String(args.query))}`;
+      const openedInfo = await openPath(url);
+      return { ...openedInfo, url, action: 'open_url' };
     },
   });
 
   registerTool({
     name: 'open_url',
-    description: 'Opens an http(s) URL in the default browser. Only http and https URLs are allowed.',
+    description: 'Opens an http(s) URL. Only http and https URLs are allowed.',
     risk: 'safe',
-    localDevice: true,
+    localDevice: false,
     argsSchema: z.object({ url: z.string().url().max(2000) }).strict(),
     handler: async (args) => {
       const url = String(args.url);
       if (!/^https?:\/\//i.test(url)) {
         throw new Error('Only http:// and https:// URLs can be opened.');
       }
-      await openPath(url);
-      return { opened: url };
+      const openedInfo = await openPath(url);
+      return { ...openedInfo, url, action: 'open_url' };
     },
   });
 }
