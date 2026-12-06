@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import type { ActionResult, AssistantAction, ToolRisk } from '@nexus/core';
-import { addAuditLog, getPermissionPromptCount, hasToolPermission, incrementPermissionPromptCount } from '../db.js';
+import {
+  addAuditLog,
+  getPermissionPromptCount,
+  hasToolPermission,
+  incrementPermissionPromptCount,
+} from '../db.js';
 import { config } from '../config.js';
+import { generateGeminiImage } from '../providers/gemini-image.js';
 
 export interface ToolDefinition {
   name: string;
@@ -43,11 +49,20 @@ export interface ExecuteContext {
   countedPromptTools?: Set<string>;
 }
 
-export async function executeAction(action: AssistantAction, context: ExecuteContext): Promise<ActionResult> {
+export async function executeAction(
+  action: AssistantAction,
+  context: ExecuteContext,
+): Promise<ActionResult> {
   const tool = getTool(action.tool);
   const argsJson = JSON.stringify(action.arguments ?? {});
 
-  const audit = (decision: string, status: ActionResult['status'], output?: unknown, error?: string, confirmation?: string) => {
+  const audit = (
+    decision: string,
+    status: ActionResult['status'],
+    output?: unknown,
+    error?: string,
+    confirmation?: string,
+  ) => {
     addAuditLog({
       user_id: context.userId,
       session_id: context.sessionId ?? null,
@@ -65,11 +80,20 @@ export async function executeAction(action: AssistantAction, context: ExecuteCon
 
   if (!tool) {
     audit('rejected-unknown-tool', 'rejected', undefined, 'Tool is not registered');
-    return { tool: action.tool, status: 'rejected', message: `Unknown tool "${action.tool}". It is not registered.` };
+    return {
+      tool: action.tool,
+      status: 'rejected',
+      message: `Unknown tool "${action.tool}". It is not registered.`,
+    };
   }
 
   if (config.cloudMode && tool.localDevice) {
-    audit('unavailable-cloud-mode', 'rejected', undefined, 'Local device action is disabled in cloud mode');
+    audit(
+      'unavailable-cloud-mode',
+      'rejected',
+      undefined,
+      'Local device action is disabled in cloud mode',
+    );
     return {
       tool: action.tool,
       status: 'rejected',
@@ -79,16 +103,32 @@ export async function executeAction(action: AssistantAction, context: ExecuteCon
 
   const parsed = tool.argsSchema.safeParse(action.arguments ?? {});
   if (!parsed.success) {
-    audit('rejected-invalid-args', 'rejected', undefined, parsed.error.message.slice(0, 500));
-    return { tool: action.tool, status: 'rejected', message: `Invalid arguments for ${action.tool}: ${parsed.error.issues[0]?.message ?? 'validation failed'}` };
+    audit(
+      'rejected-invalid-args',
+      'rejected',
+      undefined,
+      parsed.error.message.slice(0, 500),
+    );
+    return {
+      tool: action.tool,
+      status: 'rejected',
+      message: `Invalid arguments for ${action.tool}: ${parsed.error.issues[0]?.message ?? 'validation failed'}`,
+    };
   }
 
   const remembered = tool.risk !== 'safe' && hasToolPermission(context.userId, tool.name);
   if (tool.risk !== 'safe' && !context.confirmed && !remembered) {
     const alreadyCounted = context.countedPromptTools?.has(tool.name) ?? false;
-    const promptsShown = alreadyCounted ? 0 : getPermissionPromptCount(context.userId, tool.name);
+    const promptsShown = alreadyCounted
+      ? 0
+      : getPermissionPromptCount(context.userId, tool.name);
     if (promptsShown >= MAX_PERMISSION_PROMPTS) {
-      audit('prompt-limit-reached', 'rejected', undefined, `Permission prompt limit (${MAX_PERMISSION_PROMPTS}) reached — action skipped`);
+      audit(
+        'prompt-limit-reached',
+        'rejected',
+        undefined,
+        `Permission prompt limit (${MAX_PERMISSION_PROMPTS}) reached — action skipped`,
+      );
       return {
         tool: action.tool,
         status: 'rejected',
@@ -109,7 +149,12 @@ export async function executeAction(action: AssistantAction, context: ExecuteCon
 
   try {
     const output = await tool.handler(parsed.data);
-    const decision = tool.risk === 'safe' ? 'auto-safe' : context.confirmed ? 'confirmed' : 'remembered-grant';
+    const decision =
+      tool.risk === 'safe'
+        ? 'auto-safe'
+        : context.confirmed
+          ? 'confirmed'
+          : 'remembered-grant';
     audit(decision, 'completed', output);
     return { tool: action.tool, status: 'completed', output };
   } catch (error) {
@@ -118,3 +163,36 @@ export async function executeAction(action: AssistantAction, context: ExecuteCon
     return { tool: action.tool, status: 'error', message };
   }
 }
+
+const generateImageArgsSchema = z.object({
+  prompt: z.string().min(1).describe('The text description of the image to generate.'),
+  aspectRatio: z
+    .enum(['1:1', '16:9', '9:16', '3:4', '4:3'])
+    .default('16:9')
+    .describe('The desired aspect ratio of the generated image.'),
+});
+
+registerTool({
+  name: 'generate_image',
+  description: 'Generate an image from a text prompt and return it as a display payload.',
+  risk: 'low',
+  argsSchema: generateImageArgsSchema,
+  handler: async (args) => {
+    const { prompt, aspectRatio } = generateImageArgsSchema.parse(args);
+    const imageOutput = await generateGeminiImage({ prompt, aspectRatio });
+
+    return {
+      displayPayload: {
+        kind: 'image',
+        title: 'Generated Image',
+        data: {
+          url: imageOutput.dataUrl,
+          mimeType: imageOutput.mimeType,
+          prompt,
+          model: imageOutput.model,
+        },
+      },
+      answer: `I have generated an image for "${prompt}".`,
+    };
+  },
+});
