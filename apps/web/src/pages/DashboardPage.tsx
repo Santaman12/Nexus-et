@@ -41,6 +41,13 @@ interface ActionLinkItem {
   url: string;
 }
 
+interface GeneratedImagePayloadData {
+  url?: string;
+  prompt?: string;
+  model?: string;
+  mimeType?: string;
+}
+
 const DISPLAY_CHAR_LIMIT = 6000;
 
 function extractOpenableUrl(result: ActionResult): string | null {
@@ -55,6 +62,28 @@ function extractOpenableUrl(result: ActionResult): string | null {
   const trimmed = candidate.trim();
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
+  }
+  return null;
+}
+
+function extractImageData(payload: AssistantDisplayPayload | null): GeneratedImagePayloadData | null {
+  if (!payload || payload.kind !== 'image') return null;
+  if (typeof payload.data === 'string' && payload.data.trim()) {
+    return { url: payload.data.trim() };
+  }
+  if (payload.data && typeof payload.data === 'object') {
+    const obj = payload.data as Record<string, unknown>;
+    const url =
+      (typeof obj.url === 'string' && obj.url) ||
+      (typeof obj.dataUrl === 'string' && obj.dataUrl) ||
+      (typeof obj.imageUrl === 'string' && obj.imageUrl) ||
+      undefined;
+    const prompt = typeof obj.prompt === 'string' ? obj.prompt : undefined;
+    const model = typeof obj.model === 'string' ? obj.model : undefined;
+    const mimeType = typeof obj.mimeType === 'string' ? obj.mimeType : undefined;
+    if (url || prompt) {
+      return { url, prompt, model, mimeType };
+    }
   }
   return null;
 }
@@ -164,6 +193,87 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
       </div>
       <pre className="term-code">{code}</pre>
       {previewOpen && <CodePreviewModal language={language} code={code} onClose={() => setPreviewOpen(false)} />}
+    </div>
+  );
+}
+
+function GeneratedImageCard({
+  imageData,
+  title,
+  onRegenerate,
+  disabled,
+}: {
+  imageData: GeneratedImagePayloadData;
+  title?: string;
+  onRegenerate: (promptText: string) => void;
+  disabled: boolean;
+}) {
+  const promptForRegen = imageData.prompt?.trim() || title?.trim() || 'Generate a new variation of this image';
+
+  function handleDownload() {
+    if (!imageData.url) return;
+    const ext = imageData.mimeType?.includes('jpeg') || imageData.mimeType?.includes('jpg') ? 'jpg' : 'png';
+    const link = document.createElement('a');
+    link.href = imageData.url;
+    link.download = `nexus-generated-${Date.now()}.${ext}`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  return (
+    <div className="term-image-card" style={{ marginTop: 10 }}>
+      <div
+        className="term-image-meta"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 8,
+          marginBottom: 8,
+          fontSize: 12,
+          opacity: 0.9,
+        }}
+      >
+        <span>
+          IMAGE GENERATED{imageData.model ? ` · ${imageData.model}` : ''}
+        </span>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {imageData.url && (
+            <button type="button" className="copy-btn" onClick={handleDownload}>
+              Download
+            </button>
+          )}
+          <button
+            type="button"
+            className="copy-btn preview-btn"
+            disabled={disabled}
+            onClick={() => onRegenerate(promptForRegen)}
+          >
+            Regenerate
+          </button>
+        </div>
+      </div>
+
+      {imageData.url && (
+        <img
+          src={imageData.url}
+          alt={imageData.prompt || title || 'Generated image'}
+          style={{
+            display: 'block',
+            maxWidth: '100%',
+            maxHeight: 420,
+            borderRadius: 8,
+            objectFit: 'contain',
+          }}
+        />
+      )}
+
+      {imageData.prompt && (
+        <div className="term-line term-dim" style={{ marginTop: 6, fontSize: 12 }}>
+          “{imageData.prompt}”
+        </div>
+      )}
     </div>
   );
 }
@@ -425,6 +535,18 @@ export default function DashboardPage() {
     void controllerRef.current?.submitFile(file, instruction);
   }
 
+  function handleRegenerateImage(promptText: string) {
+    if (!ready || voiceState === 'processing') return;
+    unlockAudioPlayback();
+    setPendingPermission(null);
+    setStreamText('');
+    setFileContent('');
+    setFileTyped('');
+    setSpeechProgress(1);
+    setDisplay(null);
+    void controllerRef.current?.submitText(`Generate an image of: ${promptText}`);
+  }
+
   function handleAllowPermission() {
     if (!pendingPermission) return;
     unlockAudioPlayback();
@@ -454,7 +576,11 @@ export default function DashboardPage() {
       ? (display.sources ?? (display.data as { sources?: Array<{ title: string; url: string }> } | undefined)?.sources ?? [])
       : [];
   const codeData = display?.kind === 'code' ? (display.data as { language?: string; code?: string } | undefined) : undefined;
-  const genericDisplay = display && display.kind !== 'search' && display.kind !== 'code' ? renderGenericPayload(display) : null;
+  const imageData = extractImageData(display);
+  const genericDisplay =
+    display && display.kind !== 'search' && display.kind !== 'code' && display.kind !== 'image'
+      ? renderGenericPayload(display)
+      : null;
 
   return (
     <main className="dashboard hud">
@@ -525,6 +651,15 @@ export default function DashboardPage() {
 
           {codeData?.code && (
             <CodeBlock language={codeData.language} code={codeData.code} />
+          )}
+
+          {imageData && (
+            <GeneratedImageCard
+              imageData={imageData}
+              title={display?.title}
+              onRegenerate={handleRegenerateImage}
+              disabled={!ready || voiceState === 'processing'}
+            />
           )}
 
           {genericDisplay}
