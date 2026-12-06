@@ -1,4 +1,3 @@
-
 import 'dotenv/config';
 
 export const config = {
@@ -19,10 +18,10 @@ export const config = {
   openAiTtsModel: process.env.OPENAI_TTS_MODEL ?? 'tts-1',
   openAiTtsVoice: process.env.OPENAI_TTS_VOICE ?? 'alloy',
   geminiApiKey: process.env.GEMINI_API_KEY ?? '',
-  geminiModel: process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite',
-  geminiTtsModel: process.env.GEMINI_TTS_MODEL ?? 'gemini-3.8-flash-tts',
+  geminiModel: process.env.GEMINI_MODEL ?? 'gemini-2.5-flash',
+  geminiTtsModel: process.env.GEMINI_TTS_MODEL ?? 'gemini-2.5-flash-preview-tts',
   geminiTtsVoice: process.env.GEMINI_TTS_VOICE ?? 'Algenib',
-  geminiModelFallbacks: (process.env.GEMINI_MODEL_FALLBACKS ?? 'gemini-3.5-flash,gemini-3.6-flash,gemini-3.1-flash-lite')
+  geminiModelFallbacks: (process.env.GEMINI_MODEL_FALLBACKS ?? 'gemini-2.5-flash-lite,gemini-2.0-flash')
     .split(',')
     .map((name) => name.trim())
     .filter(Boolean),
