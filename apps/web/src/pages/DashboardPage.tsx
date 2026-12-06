@@ -353,6 +353,23 @@ export default function DashboardPage() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
+  function speakFallbackText(textToSpeak: string) {
+    const clean = textToSpeak.trim();
+    if (!clean) return;
+    unlockAudioPlayback();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(clean);
+        utter.rate = settingsRef.current.voiceRate || 1;
+        utter.volume = Math.min(1, Math.max(0, settingsRef.current.voiceVolume ?? 1));
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Ignore browser speech errors when backend TTS handles output
+      }
+    }
+  }
+
   useEffect(() => {
     setVoiceState('standby');
     setStatusMessage('Say "Hi Nexus" to activate.');
@@ -378,6 +395,7 @@ export default function DashboardPage() {
           if (state !== 'error') setError('');
           if (state === 'standby' || state === 'completed') setPendingPermission(null);
           if (state === 'speaking') {
+            unlockAudioPlayback();
             setStreamText('');
             setSpeechProgress(0);
           }
@@ -431,6 +449,7 @@ export default function DashboardPage() {
           }
         },
         onAnswer: (text) => {
+          unlockAudioPlayback();
           setLastAnswer(text);
           setSpeechProgress(0);
           setFileTyped('');
@@ -482,6 +501,7 @@ export default function DashboardPage() {
       }
       if (event.code === 'Space') {
         event.preventDefault();
+        unlockAudioPlayback();
         void controller.toggleListening();
       }
       if (event.code === 'Escape') {
@@ -583,7 +603,7 @@ export default function DashboardPage() {
       : null;
 
   return (
-    <main className="dashboard hud">
+    <main className="dashboard hud" onClick={() => unlockAudioPlayback()}>
       <header className="hud-top">
         <div className="hud-brand">
           <img className="hud-logo-img" src="/brand/nexus-logo.png" alt="NEXUS" />
@@ -622,6 +642,16 @@ export default function DashboardPage() {
             <div className="term-line term-reply">
               NEXUS ▸ {displayReply}
               {replyActive && <span className="term-caret">▍</span>}
+              {!replyActive && (
+                <button
+                  type="button"
+                  className="copy-btn"
+                  style={{ marginLeft: 8 }}
+                  onClick={() => speakFallbackText(displayReply)}
+                >
+                  🔊 Speak
+                </button>
+              )}
             </div>
           )}
 
