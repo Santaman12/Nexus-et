@@ -1,4 +1,5 @@
 import { registerFileTools } from './files.js';
+import { registerImageTools } from './image.js';
 import { registerPcTools } from './pc.js';
 import { registerSystemTools } from './system.js';
 
@@ -10,4 +11,5 @@ export function registerAllTools(): void {
   registerSystemTools();
   registerPcTools();
   registerFileTools();
+  registerImageTools();
 }
