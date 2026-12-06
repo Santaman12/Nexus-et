@@ -7,7 +7,6 @@ import {
   incrementPermissionPromptCount,
 } from '../db.js';
 import { config } from '../config.js';
-import { generateGeminiImage } from '../providers/gemini-image.js';
 
 export interface ToolDefinition {
   name: string;
@@ -163,36 +162,3 @@ export async function executeAction(
     return { tool: action.tool, status: 'error', message };
   }
 }
-
-const generateImageArgsSchema = z.object({
-  prompt: z.string().min(1).describe('The text description of the image to generate.'),
-  aspectRatio: z
-    .enum(['1:1', '16:9', '9:16', '3:4', '4:3'])
-    .default('16:9')
-    .describe('The desired aspect ratio of the generated image.'),
-});
-
-registerTool({
-  name: 'generate_image',
-  description: 'Generate an image from a text prompt and return it as a display payload.',
-  risk: 'low',
-  argsSchema: generateImageArgsSchema,
-  handler: async (args) => {
-    const { prompt, aspectRatio } = generateImageArgsSchema.parse(args);
-    const imageOutput = await generateGeminiImage({ prompt, aspectRatio });
-
-    return {
-      displayPayload: {
-        kind: 'image',
-        title: 'Generated Image',
-        data: {
-          url: imageOutput.dataUrl,
-          mimeType: imageOutput.mimeType,
-          prompt,
-          model: imageOutput.model,
-        },
-      },
-      answer: `I have generated an image for "${prompt}".`,
-    };
-  },
-});
