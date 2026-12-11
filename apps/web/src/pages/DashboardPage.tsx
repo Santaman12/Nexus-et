@@ -278,6 +278,58 @@ function GeneratedImageCard({
   );
 }
 
+function TelemetryHudStrip({ voiceState, error }: { voiceState: NexusState; error: string }) {
+  const bars = [26, 54, 38, 76, 48, 88, 62, 42, 70, 52, 84, 34, 66, 78, 44, 58];
+  return (
+    <div
+      className="hud-telemetry-strip"
+      style={{
+        marginTop: 14,
+        paddingTop: 10,
+        borderTop: '1px solid rgba(56, 189, 248, 0.22)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+        fontSize: 11,
+        letterSpacing: '0.06em',
+        opacity: 0.9,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <span>{error ? 'TELEMETRY · LINK DEGRADED' : 'AUDIO DATA LOADING · HUD STREAM'}</span>
+        <span>SYS · {STATE_LABELS[voiceState]}</span>
+      </div>
+      <div
+        aria-hidden="true"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: `repeat(${bars.length}, 1fr)`,
+          alignItems: 'end',
+          gap: 3,
+          height: 22,
+        }}
+      >
+        {bars.map((heightPct, idx) => (
+          <span
+            key={idx}
+            style={{
+              display: 'block',
+              height: `${voiceState === 'speaking' || voiceState === 'listening' ? Math.min(100, heightPct + 14) : heightPct}%`,
+              background: error
+                ? 'rgba(248, 113, 113, 0.65)'
+                : voiceState === 'speaking'
+                  ? 'rgba(52, 211, 153, 0.8)'
+                  : 'rgba(56, 189, 248, 0.55)',
+              borderRadius: 1,
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function renderGenericPayload(payload: AssistantDisplayPayload) {
   const { kind, data } = payload;
 
@@ -426,6 +478,10 @@ export default function DashboardPage() {
           const detail = result.message ? ` — ${result.message}` : '';
           setLastAction(`ACT · ${result.tool}: ${result.status}${detail}`.slice(0, 140));
 
+          if (result.status === 'error' && result.tool === 'generate_image') {
+            setDisplay(null);
+          }
+
           const openableUrl = extractOpenableUrl(result);
           if (openableUrl) {
             setActionLinks((prev) => [
@@ -466,6 +522,7 @@ export default function DashboardPage() {
         onSpeechProgress: (fraction) => setSpeechProgress(fraction),
         onError: (errorMessage) => {
           setError(errorMessage);
+          setDisplay(null);
           setUploadPreview((prev) => {
             if (prev) URL.revokeObjectURL(prev.url);
             return null;
@@ -603,7 +660,7 @@ export default function DashboardPage() {
       : null;
 
   return (
-    <main className="dashboard hud" onClick={() => unlockAudioPlayback()}>
+    <main className="dashboard hud hud-telemetry-theme" onClick={() => unlockAudioPlayback()}>
       <header className="hud-top">
         <div className="hud-brand">
           <img className="hud-logo-img" src="/brand/nexus-logo.png" alt="NEXUS" />
@@ -621,7 +678,18 @@ export default function DashboardPage() {
       </header>
 
       <section className="hud-stage">
-        <div className={`core-display core-${voiceState}`} role="img" aria-label={`NEXUS display, ${STATE_LABELS[voiceState]}`}>
+        <div
+          className={`core-display core-${voiceState} hud-telemetry-panel`}
+          role="img"
+          aria-label={`NEXUS display, ${STATE_LABELS[voiceState]}`}
+          style={{
+            border: '1px solid rgba(56, 189, 248, 0.34)',
+            boxShadow: 'inset 0 0 28px rgba(14, 165, 233, 0.08), 0 0 24px rgba(2, 6, 23, 0.7)',
+            backgroundImage:
+              'linear-gradient(180deg, rgba(6, 14, 26, 0.94), rgba(3, 8, 17, 0.97)), radial-gradient(rgba(56, 189, 248, 0.14) 1px, transparent 1px)',
+            backgroundSize: '100% 100%, 18px 18px',
+          }}
+        >
           <div className="core-head">
             <span className="term-logo">NEXUS</span>
             <span className="term-role">VOICE-FIRST AI OPERATING SYSTEM</span>
@@ -723,6 +791,8 @@ export default function DashboardPage() {
           {showStatus && (
             <div className="term-line term-dim">{statusMessage}</div>
           )}
+
+          <TelemetryHudStrip voiceState={voiceState} error={error} />
         </div>
 
         <div className="voice-bar">
