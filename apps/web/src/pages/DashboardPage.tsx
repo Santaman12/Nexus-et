@@ -6,6 +6,7 @@ import { getStoredAuth } from '../lib/auth';
 import { defaultSettings, loadSettings, saveSettings } from '../lib/settings';
 import { BackendSpeechOutput, BrowserSpeechOutput, unlockAudioPlayback } from '../voice/outputs';
 import { VoiceController } from '../voice/voiceController';
+import HudFrame from '../components/HudFrame';
 
 const STATE_LABELS: Record<NexusState, string> = {
   booting: 'BOOTING',
@@ -604,109 +605,111 @@ export default function DashboardPage() {
       </header>
 
       <section className="hud-stage">
-        <div className={`core-display core-${voiceState} hud-center-slot`} role="region" aria-label={`NEXUS display, ${STATE_LABELS[voiceState]}`}>
-          <div className="core-head">
-            <span className="term-logo">NEXUS</span>
-            <span className="term-role">VOICE-FIRST AI OPERATING SYSTEM</span>
+        <HudFrame state={voiceState}>
+          <div className={`core-display core-${voiceState} hud-center-slot`} role="region" aria-label={`NEXUS display, ${STATE_LABELS[voiceState]}`}>
+            <div className="core-head">
+              <span className="term-logo">NEXUS</span>
+              <span className="term-role">VOICE-FIRST AI OPERATING SYSTEM</span>
+            </div>
+
+            {transcript && voiceState !== 'standby' && voiceState !== 'completed' && (
+              <div className="term-line term-heard">YOU · {transcript}</div>
+            )}
+
+            {uploadPreview && (
+              <div className="upload-preview">
+                <img src={uploadPreview.url} alt={uploadPreview.name} />
+                <span>{uploadPreview.name}</span>
+              </div>
+            )}
+
+            {showReply && displayReply && (
+              <div className="term-line term-reply">
+                NEXUS ▸ {displayReply}
+                {replyActive && <span className="term-caret">▍</span>}
+                {!replyActive && (
+                  <button
+                    type="button"
+                    className="copy-btn"
+                    style={{ marginLeft: 8 }}
+                    onClick={() => speakFallbackText(displayReply)}
+                  >
+                    🔊 Speak
+                  </button>
+                )}
+              </div>
+            )}
+
+            {showReply && !displayReply && voiceState === 'speaking' && (
+              <div className="term-line term-reply">NEXUS ▸ <span className="term-caret">▍</span></div>
+            )}
+
+            {fileTyped && (
+              <pre className="term-file">{fileTyped}{voiceState === 'speaking' && <span className="term-caret">▍</span>}</pre>
+            )}
+
+            {searchSources.length === 0 && display?.kind === 'search' && (
+              <div className="term-line term-dim">
+                SEARCH · {String((display.data as { query?: string } | undefined)?.query ?? display.title ?? 'results')}
+              </div>
+            )}
+
+            {searchSources.length > 0 && (
+              <div className="term-results">
+                {searchSources.slice(0, 6).map((source) => (
+                  <a key={source.url} className="term-result" href={source.url} target="_blank" rel="noreferrer">
+                    {source.title || source.url}
+                  </a>
+                ))}
+              </div>
+            )}
+
+            {codeData?.code && (
+              <CodeBlock language={codeData.language} code={codeData.code} />
+            )}
+
+            {imageData && (
+              <GeneratedImageCard
+                imageData={imageData}
+                title={display?.title}
+                onRegenerate={handleRegenerateImage}
+                disabled={!ready || voiceState === 'processing'}
+              />
+            )}
+
+            {genericDisplay}
+
+            {actionLinks.length > 0 && (
+              <div className="term-results">
+                {actionLinks.slice(-4).map((item) => (
+                  <a key={item.id} className="term-result" href={item.url} target="_blank" rel="noreferrer">
+                    ↗ {item.label}
+                  </a>
+                ))}
+              </div>
+            )}
+
+            {pendingPermission && (
+              <div className="term-permission">
+                <span>PERMISSION · {pendingPermission.tool} — {pendingPermission.message}</span>
+                <span className="term-permission-actions">
+                  <button className="allow-btn" onClick={handleAllowPermission} title="Allow and remember for future actions">ALLOW</button>
+                  <button className="deny-btn" onClick={handleCancelPermission}>DON'T ALLOW</button>
+                </span>
+              </div>
+            )}
+
+            {lastAction && !pendingPermission && (
+              <div className="term-line term-act">{lastAction}</div>
+            )}
+
+            {error && <div className="term-line term-error">ERR · {error}</div>}
+
+            {showStatus && (
+              <div className="term-line term-dim">{statusMessage}</div>
+            )}
           </div>
-
-          {transcript && voiceState !== 'standby' && voiceState !== 'completed' && (
-            <div className="term-line term-heard">YOU · {transcript}</div>
-          )}
-
-          {uploadPreview && (
-            <div className="upload-preview">
-              <img src={uploadPreview.url} alt={uploadPreview.name} />
-              <span>{uploadPreview.name}</span>
-            </div>
-          )}
-
-          {showReply && displayReply && (
-            <div className="term-line term-reply">
-              NEXUS ▸ {displayReply}
-              {replyActive && <span className="term-caret">▍</span>}
-              {!replyActive && (
-                <button
-                  type="button"
-                  className="copy-btn"
-                  style={{ marginLeft: 8 }}
-                  onClick={() => speakFallbackText(displayReply)}
-                >
-                  🔊 Speak
-                </button>
-              )}
-            </div>
-          )}
-
-          {showReply && !displayReply && voiceState === 'speaking' && (
-            <div className="term-line term-reply">NEXUS ▸ <span className="term-caret">▍</span></div>
-          )}
-
-          {fileTyped && (
-            <pre className="term-file">{fileTyped}{voiceState === 'speaking' && <span className="term-caret">▍</span>}</pre>
-          )}
-
-          {searchSources.length === 0 && display?.kind === 'search' && (
-            <div className="term-line term-dim">
-              SEARCH · {String((display.data as { query?: string } | undefined)?.query ?? display.title ?? 'results')}
-            </div>
-          )}
-
-          {searchSources.length > 0 && (
-            <div className="term-results">
-              {searchSources.slice(0, 6).map((source) => (
-                <a key={source.url} className="term-result" href={source.url} target="_blank" rel="noreferrer">
-                  {source.title || source.url}
-                </a>
-              ))}
-            </div>
-          )}
-
-          {codeData?.code && (
-            <CodeBlock language={codeData.language} code={codeData.code} />
-          )}
-
-          {imageData && (
-            <GeneratedImageCard
-              imageData={imageData}
-              title={display?.title}
-              onRegenerate={handleRegenerateImage}
-              disabled={!ready || voiceState === 'processing'}
-            />
-          )}
-
-          {genericDisplay}
-
-          {actionLinks.length > 0 && (
-            <div className="term-results">
-              {actionLinks.slice(-4).map((item) => (
-                <a key={item.id} className="term-result" href={item.url} target="_blank" rel="noreferrer">
-                  ↗ {item.label}
-                </a>
-              ))}
-            </div>
-          )}
-
-          {pendingPermission && (
-            <div className="term-permission">
-              <span>PERMISSION · {pendingPermission.tool} — {pendingPermission.message}</span>
-              <span className="term-permission-actions">
-                <button className="allow-btn" onClick={handleAllowPermission} title="Allow and remember for future actions">ALLOW</button>
-                <button className="deny-btn" onClick={handleCancelPermission}>DON'T ALLOW</button>
-              </span>
-            </div>
-          )}
-
-          {lastAction && !pendingPermission && (
-            <div className="term-line term-act">{lastAction}</div>
-          )}
-
-          {error && <div className="term-line term-error">ERR · {error}</div>}
-
-          {showStatus && (
-            <div className="term-line term-dim">{statusMessage}</div>
-          )}
-        </div>
+        </HudFrame>
 
         <div className="voice-bar">
           <form
