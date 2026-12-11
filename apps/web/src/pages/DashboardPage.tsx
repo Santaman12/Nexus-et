@@ -122,9 +122,6 @@ ${code}
 }
 <\/script></body></html>`;
   }
-  if (lang === 'jsx' || lang === 'tsx') {
-    return null;
-  }
   return null;
 }
 
@@ -208,6 +205,8 @@ function GeneratedImageCard({
   onRegenerate: (promptText: string) => void;
   disabled: boolean;
 }) {
+  if (!imageData.url && !imageData.prompt) return null;
+
   const promptForRegen = imageData.prompt?.trim() || title?.trim() || 'Generate a new variation of this image';
 
   function handleDownload() {
@@ -222,110 +221,37 @@ function GeneratedImageCard({
   }
 
   return (
-    <div className="term-image-card" style={{ marginTop: 10 }}>
-      <div
-        className="term-image-meta"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 8,
-          marginBottom: 8,
-          fontSize: 12,
-          opacity: 0.9,
-        }}
-      >
-        <span>
-          IMAGE GENERATED{imageData.model ? ` · ${imageData.model}` : ''}
-        </span>
-        <div style={{ display: 'flex', gap: 6 }}>
+    <div className="hud-image-viewport">
+      <div className="hud-image-top">
+        <span>IMAGE GENERATED{imageData.model ? ` · ${imageData.model}` : ''}</span>
+        <span className="hud-image-actions">
           {imageData.url && (
-            <button type="button" className="copy-btn" onClick={handleDownload}>
-              Download
+            <button type="button" className="hud-mini-btn" onClick={handleDownload}>
+              [ Download ]
             </button>
           )}
           <button
             type="button"
-            className="copy-btn preview-btn"
+            className="hud-mini-btn"
             disabled={disabled}
             onClick={() => onRegenerate(promptForRegen)}
           >
-            Regenerate
+            [ Regenerate ]
           </button>
-        </div>
+        </span>
       </div>
 
       {imageData.url && (
         <img
           src={imageData.url}
           alt={imageData.prompt || title || 'Generated image'}
-          style={{
-            display: 'block',
-            maxWidth: '100%',
-            maxHeight: 420,
-            borderRadius: 8,
-            objectFit: 'contain',
-          }}
+          className="hud-generated-img"
         />
       )}
 
       {imageData.prompt && (
-        <div className="term-line term-dim" style={{ marginTop: 6, fontSize: 12 }}>
-          “{imageData.prompt}”
-        </div>
+        <div className="hud-image-prompt">“{imageData.prompt}”</div>
       )}
-    </div>
-  );
-}
-
-function TelemetryHudStrip({ voiceState, error }: { voiceState: NexusState; error: string }) {
-  const bars = [26, 54, 38, 76, 48, 88, 62, 42, 70, 52, 84, 34, 66, 78, 44, 58];
-  return (
-    <div
-      className="hud-telemetry-strip"
-      style={{
-        marginTop: 14,
-        paddingTop: 10,
-        borderTop: '1px solid rgba(56, 189, 248, 0.22)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-        fontSize: 11,
-        letterSpacing: '0.06em',
-        opacity: 0.9,
-      }}
-    >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-        <span>{error ? 'TELEMETRY · LINK DEGRADED' : 'AUDIO DATA LOADING · HUD STREAM'}</span>
-        <span>SYS · {STATE_LABELS[voiceState]}</span>
-      </div>
-      <div
-        aria-hidden="true"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: `repeat(${bars.length}, 1fr)`,
-          alignItems: 'end',
-          gap: 3,
-          height: 22,
-        }}
-      >
-        {bars.map((heightPct, idx) => (
-          <span
-            key={idx}
-            style={{
-              display: 'block',
-              height: `${voiceState === 'speaking' || voiceState === 'listening' ? Math.min(100, heightPct + 14) : heightPct}%`,
-              background: error
-                ? 'rgba(248, 113, 113, 0.65)'
-                : voiceState === 'speaking'
-                  ? 'rgba(52, 211, 153, 0.8)'
-                  : 'rgba(56, 189, 248, 0.55)',
-              borderRadius: 1,
-            }}
-          />
-        ))}
-      </div>
     </div>
   );
 }
@@ -660,7 +586,7 @@ export default function DashboardPage() {
       : null;
 
   return (
-    <main className="dashboard hud hud-telemetry-theme" onClick={() => unlockAudioPlayback()}>
+    <main className="dashboard hud hud-minimal-frame" onClick={() => unlockAudioPlayback()}>
       <header className="hud-top">
         <div className="hud-brand">
           <img className="hud-logo-img" src="/brand/nexus-logo.png" alt="NEXUS" />
@@ -678,18 +604,7 @@ export default function DashboardPage() {
       </header>
 
       <section className="hud-stage">
-        <div
-          className={`core-display core-${voiceState} hud-telemetry-panel`}
-          role="img"
-          aria-label={`NEXUS display, ${STATE_LABELS[voiceState]}`}
-          style={{
-            border: '1px solid rgba(56, 189, 248, 0.34)',
-            boxShadow: 'inset 0 0 28px rgba(14, 165, 233, 0.08), 0 0 24px rgba(2, 6, 23, 0.7)',
-            backgroundImage:
-              'linear-gradient(180deg, rgba(6, 14, 26, 0.94), rgba(3, 8, 17, 0.97)), radial-gradient(rgba(56, 189, 248, 0.14) 1px, transparent 1px)',
-            backgroundSize: '100% 100%, 18px 18px',
-          }}
-        >
+        <div className={`core-display core-${voiceState} hud-center-slot`} role="region" aria-label={`NEXUS display, ${STATE_LABELS[voiceState]}`}>
           <div className="core-head">
             <span className="term-logo">NEXUS</span>
             <span className="term-role">VOICE-FIRST AI OPERATING SYSTEM</span>
@@ -791,8 +706,6 @@ export default function DashboardPage() {
           {showStatus && (
             <div className="term-line term-dim">{statusMessage}</div>
           )}
-
-          <TelemetryHudStrip voiceState={voiceState} error={error} />
         </div>
 
         <div className="voice-bar">
